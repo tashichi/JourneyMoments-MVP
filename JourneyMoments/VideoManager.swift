@@ -23,6 +23,9 @@ class VideoManager: NSObject, ObservableObject {
     @Published var cameraPermissionGranted = false
     @Published var microphonePermissionGranted = false
     @Published var isSetupComplete = false  // 🔧 追加: セットアップ完了状態
+    @Published var zoomFactor: CGFloat = 1.0  // 🔍 現在のズーム倍率
+    
+    private let maxZoomFactor: CGFloat = 5.0  // 🔍 ズーム上限（デジタルズームの画質劣化対策）
     
     var previewLayer: AVCaptureVideoPreviewLayer?
     
@@ -125,6 +128,7 @@ class VideoManager: NSObject, ObservableObject {
                 captureSession.addInput(deviceInput)
                 videoDeviceInput = deviceInput
                 currentCameraPosition = position
+                setZoom(1.0)  // 🔍 撮影画面に入るたび・カメラ切り替えのたびに1倍へリセット
                 print("✅ カメラデバイス設定完了: \(position)")
             } else {
                 print("❌ カメラ入力を追加できません")
@@ -257,6 +261,22 @@ class VideoManager: NSObject, ObservableObject {
         captureSession.beginConfiguration()
         await setupCameraDevice(position: newPosition)
         captureSession.commitConfiguration()
+    }
+    
+    // MARK: - Zoom
+    
+    func setZoom(_ factor: CGFloat) {
+        guard let device = videoDeviceInput?.device else { return }
+        let upper = min(maxZoomFactor, device.activeFormat.videoMaxZoomFactor)
+        let clamped = max(1.0, min(factor, upper))
+        do {
+            try device.lockForConfiguration()
+            device.videoZoomFactor = clamped
+            device.unlockForConfiguration()
+            zoomFactor = clamped
+        } catch {
+            print("❌ ズーム設定エラー: \(error)")
+        }
     }
     
     // MARK: - Recording

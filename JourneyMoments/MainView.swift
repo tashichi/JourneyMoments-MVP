@@ -11,6 +11,7 @@ struct MainView: View {
     @State private var isEditingProjectName = false
     @State private var editingProject: Project?
     @State private var newProjectName = ""
+    @State private var showNewProjectAlert = false  // 🆕 新規プロジェクト名入力
     @State private var showProjectLimitAlert = false
     @State private var showPurchaseView = false
     
@@ -109,6 +110,19 @@ struct MainView: View {
                     }
                 )
             }
+        }
+        // 🆕 新規プロジェクト作成時の名前入力（Android版と同じ流れ：作成後は一覧に戻る）
+        .alert("New Project", isPresented: $showNewProjectAlert) {
+            TextField("Project Name", text: $newProjectName)
+            Button("Cancel", role: .cancel) {
+                newProjectName = ""
+            }
+            Button("Create") {
+                confirmCreateNewProject()
+            }
+            .disabled(newProjectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("Enter a name for your new project.")
         }
         .alert("Project Limit Reached", isPresented: $showProjectLimitAlert) {
             Button("Upgrade to Full Version") {
@@ -225,10 +239,21 @@ struct MainView: View {
             return
         }
         
+        // 🆕 すぐには作らず、名前入力を表示（キャンセル時は作成しない）
+        newProjectName = "Project \(projectManager.projects.count + 1)"
+        showNewProjectAlert = true
+    }
+    
+    private func confirmCreateNewProject() {
+        let trimmedName = newProjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return }
+        
         let newProject = projectManager.createNewProject()
-        selectedProject = newProject
-        currentScreen = .camera
-        print("New project created and selected: \(newProject.name)")
+        if trimmedName != newProject.name {
+            projectManager.renameProject(newProject, newName: trimmedName)
+        }
+        newProjectName = ""
+        print("New project created: \(trimmedName) - staying on project list")
     }
     
     private func openProject(_ project: Project, screen: AppScreen) {

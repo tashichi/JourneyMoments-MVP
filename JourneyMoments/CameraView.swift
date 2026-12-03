@@ -15,12 +15,14 @@ struct CameraView: View {
     @State private var showSuccessToast = false
     @State private var successMessage = ""
     @State private var isTorchOn = false
+    @State private var zoomAtGestureStart: CGFloat = 1.0  // 🔍 ピンチ開始時の倍率
     
     // MARK: - Volume Button Shutter States
     @State private var lastVolumeLevel: Float = 0
     @State private var volumeObserver: NSObjectProtocol?
     @State private var volumeView: MPVolumeView?
     @State private var volumeCheckTimer: Timer?
+    @State private var volumeShutterEnabled = false  // 🔧 カメラ準備直後の音量の揺れで誤録画しないためのフラグ
     
     var body: some View {
         ZStack {
@@ -66,6 +68,16 @@ struct CameraView: View {
                 controlsView
             }
             
+            // 🔍 Zoom indicator (shown only while zoomed in)
+            if videoManager.zoomFactor > 1.0 {
+                VStack {
+                    Spacer()
+                    zoomIndicatorView
+                        .padding(.bottom, 190)
+                }
+                .allowsHitTesting(false)
+            }
+            
             // Recording status display
             if isRecording {
                 VStack {
@@ -85,7 +97,18 @@ struct CameraView: View {
                 .transition(.scale.combined(with: .opacity))
             }
         }
+        .simultaneousGesture(
+            MagnificationGesture()
+                .onChanged { value in
+                    guard videoManager.isSetupComplete else { return }
+                    videoManager.setZoom(zoomAtGestureStart * value)
+                }
+                .onEnded { _ in
+                    zoomAtGestureStart = videoManager.zoomFactor
+                }
+        )
         .onAppear {
+            zoomAtGestureStart = 1.0
             setupCamera()
             setupVolumeButtonShutter()
         }
@@ -213,6 +236,17 @@ struct CameraView: View {
         .padding(.bottom, 50)
     }
     
+    private var zoomIndicatorView: some View {
+        Text(String(format: "%.1fx", videoManager.zoomFactor))
+            .font(.subheadline)
+            .fontWeight(.bold)
+            .foregroundColor(.yellow)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.black.opacity(0.5))
+            .cornerRadius(12)
+    }
+    
     private var recordingStatusView: some View {
         VStack {
             Text("📹 Recording...")
@@ -260,6 +294,12 @@ struct CameraView: View {
                 print("Camera setup started")
                 await videoManager.setupCamera()
                 print("Camera setup completed: \(videoManager.isSetupComplete)")
+                
+                // 🔧 カメラ準備直後は音量の値がシステム側で揺れるため、少し待ってから音量シャッターを有効化
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                lastVolumeLevel = AVAudioSession.sharedInstance().outputVolume
+                volumeShutterEnabled = true
+                print("✅ Volume shutter enabled - baseline volume: \(lastVolumeLevel)")
             } else {
                 print("Camera permission denied")
             }
@@ -269,12 +309,14 @@ struct CameraView: View {
     private func toggleCamera() {
         Task {
             await videoManager.toggleCamera()
+            zoomAtGestureStart = 1.0
         }
     }
     
     private func recordOneSecondVideo() {
         guard let project = currentProject else { return }
         guard videoManager.isSetupComplete else { return }
+        guard !isRecording else { return }  // 🔧 録画中の二重呼び出しを無視
         
         Task {
             isRecording = true
@@ -424,6 +466,12 @@ struct CameraView: View {
             let audioSession = AVAudioSession.sharedInstance()
             let currentVolume = audioSession.outputVolume
             
+            // 🔧 有効化前は録画せず、基準の音量だけ更新する
+            guard volumeShutterEnabled else {
+                lastVolumeLevel = currentVolume
+                return
+            }
+            
             if currentVolume == 1.0 && lastVolumeLevel < 1.0 {
                 print("🔊 Volume reached MAXIMUM (1.0)")
                 print("🎥 🎥 🎥 VOLUME UP TO MAX - RECORDING! 🎥 🎥 🎥")
@@ -459,6 +507,7 @@ struct CameraView: View {
     }
     private func removeVolumeButtonShutter() {
         print("📍 Removing volume button shutter")
+        volumeShutterEnabled = false
         
         if let observer = volumeObserver {
             NotificationCenter.default.removeObserver(observer)
